@@ -24,6 +24,17 @@ def process_claude_code_text(text):
 
         processed.append(cleaned)
 
+    # Find minimum indentation to preserve relative indentation
+    min_indent = float('inf')
+    for line in processed:
+        if line.strip():  # Only consider non-empty lines
+            indent = len(line) - len(line.lstrip())
+            min_indent = min(min_indent, indent)
+
+    # Remove minimum indentation from all lines
+    if min_indent != float('inf') and min_indent > 0:
+        processed = [line[min_indent:] if len(line) >= min_indent else line for line in processed]
+
     # Now handle unwrapping - join lines that were wrapped by Claude Code
     result = []
     i = 0
