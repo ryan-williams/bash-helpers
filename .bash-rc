@@ -8,6 +8,7 @@ alias ma=mk-alias
 alias mka=mk-alias
 defn ua unalias
 defn us unset
+defn uf unset -f
 defn usf unset -f
 
 # Sourcing
