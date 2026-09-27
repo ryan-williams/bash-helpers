@@ -60,6 +60,8 @@ defn rmf rm -f
 defn rmrf rm -rf
 
 defn dfh df -h
+defn dfh. df -h .
+
 cmi() {
   ./configure "--prefix=$HOME" "$@" && make && make install
 }
