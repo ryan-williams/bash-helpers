@@ -29,13 +29,43 @@ export_assign() {
 }
 defn ea export_assign
 
+# eval_cached <name> <cmd> [args...]: cache `<cmd> [args...]` stdout in
+# ${XDG_CACHE_HOME:-$HOME/.cache}/rc/<name>.bash, and source it. Regenerates when
+# the cache is missing/empty, or older than the generator binary ($EVAL_CACHED_BIN
+# if set — useful when <cmd> is a wrapper function — else `command -v <cmd>`,
+# symlinks resolved). Replaces per-shell `eval "$(<cmd> ...)"` calls, whose
+# generators cost 0.1-0.5s each.
+eval_cached() {
+  local name="$1"
+  shift
+  local dir="${XDG_CACHE_HOME:-$HOME/.cache}/rc"
+  local cache="$dir/$name.bash"
+  local bin="${EVAL_CACHED_BIN:-}"
+  if [ -z "$bin" ]; then
+    bin="$(command -v "$1")" || bin=
+  fi
+  if [ -n "$bin" ] && [ -L "$bin" ]; then
+    bin="$(readlink -f "$bin" 2>/dev/null)" || bin=
+  fi
+  if [ ! -s "$cache" ] || { [ -n "$bin" ] && [ "$bin" -nt "$cache" ]; }; then
+    mkdir -p "$dir"
+    if "$@" > "$cache.$$"; then
+      mv "$cache.$$" "$cache"
+    else
+      rm -f "$cache.$$"
+      return 1
+    fi
+  fi
+  source "$cache"
+}
+
 append_to() {
   local var="$1"
   shift
   for arg in "$@"; do
     if [ -d "$arg" ]; then
 
-      local cur_val="$(eval "echo \$$var")"
+      local cur_val="${!var}"
 
       local new_val="$arg"
       if [ -n "$cur_val" ]; then
@@ -56,7 +86,7 @@ prepend_to() {
   for arg in "$@"; do
     if [ -d "$arg" ]; then
 
-      cur_val="$(eval "echo \$$var")"
+      cur_val="${!var}"
 
       new_val="$arg"
       if [ -n "$cur_val" ]; then
@@ -83,7 +113,7 @@ remove_from() {
   echo "Removing from \$$var:"
 
   for arg in "$@"; do
-    prev="$(eval "echo $(echo "\$$var")")"
+    prev="${!var}"
     new_val="$(echo "$prev" | splt : | grep -v "$arg")"
 
     comm -23 <(echo "$prev" | splt : | sort | dbl) <(echo "$new_val" | sort) | indent
@@ -107,7 +137,7 @@ count_lines() {
 # Result: each variable's list of paths is deduped (preserving order).
 dedupe_path_var() {
   for var in "$@"; do
-    var_contents="$(eval "echo \"\$$var\"")"
+    var_contents="${!var}"
 
     num_path_segments_before="$(echo -n "$var_contents" | tr : '\n' | count_lines)"
     val="$(echo -n "$var_contents" | tr : '\n' | nl | sort -uk2 | sort -nk1 | cut -f2- | sed 's/ *$//' | tr '\n' :)"
@@ -117,7 +147,7 @@ dedupe_path_var() {
       debug "Deduping \$$var variable from $num_path_segments_before segments down to $num_path_segments_after"
       debug "\$$var before: $var_contents"
       export_assign "$var" "$val"
-      debug "\$$var after: $(eval "echo \"\$$var\"")"
+      debug "\$$var after: ${!var}"
     else
       debug "\$$var: $num_path_segments_before unique segments, nothing de-duped"
     fi

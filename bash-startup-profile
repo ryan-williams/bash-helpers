@@ -1,0 +1,84 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = [
+#     "click",
+#     "utz",
+# ]
+# ///
+"""Profile bash startup.
+
+Runs a shell under xtrace with an `EPOCHREALTIME`-stamped `PS4`, then charges each
+traced line the time until the next traced line, summed by file and by line.
+Tracing inflates times 2-3x, so use the output for ranking, not absolute cost.
+"""
+import re
+from collections import Counter
+from os import environ
+from pathlib import Path
+from subprocess import run
+from tempfile import mkstemp
+
+from utz import err
+from utz.cli import arg, cmd, flag, opt
+
+PS4 = '+${EPOCHREALTIME} ${BASH_SOURCE[0]}:${LINENO} '
+PAT = re.compile(r'^(\++)(?P<ts>\d+\.\d+) (?P<file>\S*):(?P<line>\d+) (?P<text>.*)$')
+
+
+@cmd
+@flag('-l', '--login', help="Profile `bash -x -lc true` (login, non-interactive) instead of the default `bash -x -ic exit`")
+@opt('-n', '--num', default=20, help="Show the top N files and top N lines")
+@opt('-o', '--out', help="Write the raw xtrace to this path (default: a temp file, kept and printed)")
+@arg('trace', required=False)
+def main(
+    login: bool,
+    num: int,
+    out: str | None,
+    trace: str | None,
+):
+    """Aggregate a bash xtrace (TRACE), or generate one by running a shell, and print time totals by file and line."""
+    if trace:
+        trace_path = Path(trace)
+    else:
+        if out:
+            trace_path = Path(out)
+        else:
+            _, tmp = mkstemp(prefix='bash-startup-', suffix='.xtrace')
+            trace_path = Path(tmp)
+        cmd_ = ['bash', '-x', '-lc', 'true'] if login else ['bash', '-x', '-ic', 'exit']
+        err(f"Running {' '.join(cmd_)}, xtrace → {trace_path}")
+        with open(trace_path, 'w') as f:
+            run(cmd_, env={ **environ, 'PS4': PS4 }, stderr=f, cwd=Path.home())
+
+    evs = [
+        m for line in open(trace_path, errors='replace')
+        if (m := PAT.match(line.rstrip('\n')))
+    ]
+    if not evs:
+        raise ValueError(f"No xtrace lines matched in {trace_path}; was PS4 set to {PS4!r}?")
+
+    by_file = Counter()
+    by_line = Counter()
+    text = {}
+    for a, b in zip(evs, evs[1:]):
+        d = float(b['ts']) - float(a['ts'])
+        file, line = a['file'], int(a['line'])
+        by_file[file] += d
+        by_line[(file, line)] += d
+        text[(file, line)] = a['text'][:110]
+
+    wall = float(evs[-1]['ts']) - float(evs[0]['ts'])
+    print(f"wall {wall:.2f}s, {len(evs)} trace lines")
+    print()
+    print(f"Top {num} files:")
+    for file, d in by_file.most_common(num):
+        print(f"{d:6.2f}s  {file}")
+    print()
+    print(f"Top {num} lines:")
+    for (file, line), d in by_line.most_common(num):
+        print(f"{d:6.2f}s  {file}:{line}  {text[(file, line)]}")
+
+
+if __name__ == '__main__':
+    main()
