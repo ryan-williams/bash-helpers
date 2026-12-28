@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Convert a `defn` function definition to a standalone script
+# Usage: defn-to-script <name> [script_dir]
+#
+# 1. Finds the `defn <name> ...` line in ~/.rc
+# 2. Creates a script with the expanded command
+# 3. Removes the `defn` line from the source file
+
+set -eo pipefail
+
+err() { echo "$@" >&2; }
+
+if [ $# -lt 1 ]; then
+    err "Usage: $0 <name> [script_dir]"
+    err "  name:       function name to convert"
+    err "  script_dir: where to create script (default: same dir as defn source)"
+    exit 1
+fi
+
+name="$1"
+script_dir="${2:-}"
+
+# Find the defn line
+defn_match=$(grep -rn "^defn $name " ~/.rc --include='.*rc' --include='*.sh' 2>/dev/null | head -1)
+
+if [ -z "$defn_match" ]; then
+    err "No 'defn $name ...' found in ~/.rc"
+    exit 1
+fi
+
+# Parse: file:line:defn name cmd args...
+src_file=$(echo "$defn_match" | cut -d: -f1)
+src_line=$(echo "$defn_match" | cut -d: -f2)
+defn_content=$(echo "$defn_match" | cut -d: -f3-)
+
+# Extract command and args (skip "defn name")
+cmd_and_args=$(echo "$defn_content" | sed "s/^defn $name //")
+
+if [ -z "$cmd_and_args" ]; then
+    err "Could not parse command from: $defn_content"
+    exit 1
+fi
+
+# Determine script directory
+if [ -z "$script_dir" ]; then
+    script_dir=$(dirname "$src_file")
+fi
+
+script_path="$script_dir/$name"
+
+err "Source:  $src_file:$src_line"
+err "Command: $cmd_and_args"
+err "Script:  $script_path"
+
+# Check if script already exists
+if [ -e "$script_path" ]; then
+    err "Script already exists: $script_path"
+    read -p "Overwrite? [y/N] " -n 1 -r
+    echo
+    if [[ ! $REPLY =~ ^[Yy]$ ]]; then
+        exit 1
+    fi
+fi
+
+# Create the script
+cat > "$script_path" << EOF
+#!/usr/bin/env bash
+$cmd_and_args "\$@"
+EOF
+chmod +x "$script_path"
+err "Created: $script_path"
+
+# Remove the defn line from source file
+sed -i.bak "${src_line}d" "$src_file"
+rm -f "$src_file.bak"
+err "Removed: defn from $src_file:$src_line"
+
+# Verify the function still works (script is in PATH)
+if command -v "$name" >/dev/null 2>&1; then
+    err "Verified: '$name' is available"
+else
+    err "Warning: '$name' not found in PATH - ensure $script_dir is in PATH"
+fi
