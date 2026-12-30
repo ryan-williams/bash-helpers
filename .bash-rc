@@ -25,9 +25,11 @@ alias hshr="hash -r"
 alias ppa='echo $PATH | sp:'
 alias ppt='echo $PATH | sp:'
 
+# Only updates submodules that are already initialized (servers check out a subset);
+# `~/.rc/init-modules` checks out new ones.
 pull_remote_source() {
     pushd ~/.rc || return 1
-    git pull --rebase && git submodule update --init --recursive && source "$HOME/.bashrc"
+    git pull --rebase && git submodule update --recursive && source "$HOME/.bashrc"
     popd || return 2
 }
 alias prs=pull_remote_source
